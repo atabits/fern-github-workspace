@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-pack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build bundle
+        run: npm run build
+
+      - name: Run test suite
+        run: npm test
+
+      - name: Pack plugin archive
+        run: npm run pack
+
+      - name: Verify archive structure
+        run: |
+          python3 - <<'PY'
+          import json, zipfile
+
+          with zipfile.ZipFile("dist/plugin.zip", "r") as zf:
+              names = zf.namelist()
+              assert "manifest.json" in names
+              assert "dist/index.js" in names
+              assert "icons/github.svg" in names
+              assert all("\\" not in n for n in names), f"Backslash in zip entry: {names}"
+              for info in zf.infolist():
+                  mode = (info.external_attr >> 16) & 0o170000
+                  assert mode in (0, 0o100000, 0o040000), f"Unsafe mode {oct(mode)} for {info.filename}"
+              manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
+              assert manifest["id"] == "com.fern.github-workspace"
+              assert manifest["api_version"] == 1
+              assert manifest["entry"] == "dist/index.js"
+              assert len(zf.read("dist/index.js")) <= 2 * 1024 * 1024
+              svg = zf.read("icons/github.svg").decode("utf-8").lower()
+              assert "<svg" in svg
+              for marker in ("<!doctype", "<!entity", "<script", "<foreignobject"):
+                  assert marker not in svg
+              print("Verified archive entries:", names)
+          PY
