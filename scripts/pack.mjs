@@ -119,12 +119,40 @@ if (manifest.version !== pkg.version) {
   throw new Error(`Version mismatch: manifest.json=${manifest.version} vs package.json=${pkg.version}`);
 }
 
+const TEXT_EXTENSIONS = new Set([
+  ".js",
+  ".mjs",
+  ".cjs",
+  ".ts",
+  ".tsx",
+  ".json",
+  ".md",
+  ".svg",
+  ".txt",
+  ".css",
+  ".yml",
+  ".yaml",
+]);
+
+function isTextFile(relPath) {
+  const base = path.posix.basename(relPath);
+  if (base === "LICENSE") return true;
+  return TEXT_EXTENSIONS.has(path.posix.extname(base).toLowerCase());
+}
+
+function readNormalizedBytes(fullPath, relPath) {
+  const raw = fs.readFileSync(fullPath);
+  if (!isTextFile(relPath)) return raw;
+  // Normalize CRLF -> LF so Windows and Linux produce identical plugin.zip SHA-256 checksums.
+  return Buffer.from(raw.toString("utf8").replace(/\r\n/g, "\n"), "utf8");
+}
+
 const entries = FILES.map((rel) => {
   const full = path.join(REPO_ROOT, ...rel.split("/"));
   if (!fs.existsSync(full)) {
     throw new Error(`Missing required archive file: ${rel}. Run \`npm run build\` first.`);
   }
-  const data = fs.readFileSync(full);
+  const data = readNormalizedBytes(full, rel);
   if ((rel.endsWith(".js") || rel.endsWith(".mjs")) && data.length > MAX_MODULE_BYTES) {
     throw new Error(`JS module ${rel} (${data.length} bytes) exceeds 2 MiB limit.`);
   }
